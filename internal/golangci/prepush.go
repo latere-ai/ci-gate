@@ -5,14 +5,9 @@ package golangci
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
-	"go/build"
 	"io"
-	"os"
 	"path"
-	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -76,23 +71,9 @@ func Prepush(root string, cfg *config.Config, goBin string, in io.Reader, out io
 		}
 		for _, f := range files {
 			dir := path.Dir(f)
-			// A package under testdata is outside ./..., which the full gate
-			// reads, so the hook must not hold it to more.
-			if slices.Contains(strings.Split(dir, "/"), "testdata") {
-				continue
-			}
-			// A file under a nested module (its own go.mod below the root)
-			// is not a package of the main module either: `go run ... ./dir`
-			// from the root fails with "main module does not contain
-			// package", and the full gate never reads it. A spike tool or an
-			// example with its own dependencies lives there on purpose.
-			if inNestedModule(root, dir) {
-				continue
-			}
-			// A directory whose Go files no build compiles, such as a
-			// program tagged //go:build ignore and run as go run file.go,
-			// is outside ./... too, and the linter cannot type-check it.
-			if onlyExcludedFiles(root, dir) {
+			// What ./... does not reach the full gate never lints, and the
+			// linter cannot load all of it by name.
+			if gates.OutsideTree(root, dir) {
 				continue
 			}
 			if dir == "." {
@@ -164,26 +145,4 @@ func goFiles(list string) []string {
 		}
 	}
 	return files
-}
-
-// onlyExcludedFiles reports whether dir, a slash path relative to root,
-// holds Go files and every one of them, tests included, is excluded from a
-// build on this host by its constraints or its name. A directory that does
-// not exist, or holds no Go file at all, is not one.
-func onlyExcludedFiles(root, dir string) bool {
-	p, err := build.ImportDir(filepath.Join(root, filepath.FromSlash(dir)), 0)
-	var none *build.NoGoError
-	return errors.As(err, &none) && p != nil && len(p.IgnoredGoFiles) > 0
-}
-
-// inNestedModule reports whether dir, a slash path relative to root, sits
-// under a go.mod other than the root's, walking up from dir to the root.
-func inNestedModule(root, dir string) bool {
-	for dir != "." && dir != "" && dir != "/" {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "go.mod")); err == nil {
-			return true
-		}
-		dir = path.Dir(dir)
-	}
-	return false
 }

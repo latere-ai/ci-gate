@@ -348,21 +348,6 @@ func TestPrepushSkipsPackagesInNestedModules(t *testing.T) {
 	}
 }
 
-func TestInNestedModuleWalksUpToTheRoot(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "a", "b", "c"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a", "b", "go.mod"), []byte("module x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for dir, want := range map[string]bool{"a/b/c": true, "a/b": true, "a": false, ".": false, "other": false} {
-		if got := inNestedModule(root, dir); got != want {
-			t.Errorf("inNestedModule(%q) = %v, want %v", dir, got, want)
-		}
-	}
-}
-
 // A directory whose only Go file is tagged //go:build ignore is a program
 // run as go run file.go: outside ./..., and one golangci-lint cannot
 // type-check. The hook skips it.
@@ -390,27 +375,5 @@ func TestPrepushSkipsADirectoryNoBuildCompiles(t *testing.T) {
 	}
 	if got, want := joined(calls[1]), "go run "+Module+"@"+Version+" run --allow-parallel-runners ./internal/a"; got != want {
 		t.Errorf("linter ran as %q, want %q", got, want)
-	}
-}
-
-func TestOnlyExcludedFiles(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, body string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("ignored/main.go", "//go:build ignore\n\npackage main\n")
-	write("plain/p.go", "package plain\n")
-	write("tests/p_test.go", "package tests\n")
-	write("empty/README.md", "no Go here\n")
-	for dir, want := range map[string]bool{"ignored": true, "plain": false, "tests": false, "empty": false, "gone": false} {
-		if got := onlyExcludedFiles(root, dir); got != want {
-			t.Errorf("onlyExcludedFiles(%q) = %v, want %v", dir, got, want)
-		}
 	}
 }

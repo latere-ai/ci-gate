@@ -176,7 +176,7 @@ func (s *Scope) Baseline(dir, goBin string, run gates.Exec) (*Baseline, error) {
 func (s *Scope) read() map[string]string {
 	read := map[string]string{}
 	for _, f := range s.Files {
-		if i := nearest(f, s.pkgs); i >= 0 && !nested(s.root, path.Dir(f)) {
+		if i := nearest(f, s.pkgs); i >= 0 && gates.NestedModule(s.root, path.Dir(f)) == "" {
 			read[f] = s.pkgs[i].ImportPath
 		}
 	}

@@ -128,8 +128,41 @@ func TestHookLeavesTestdataPackagesToImportsAndLicenseOnly(t *testing.T) {
 	if len(calls) != 2 {
 		t.Errorf("go fix must not run on a testdata package; ran %v", calls)
 	}
-	if !strings.Contains(sb.String(), "under testdata") {
+	if !strings.Contains(sb.String(), "reaches none of their packages") {
 		t.Errorf("report:\n%s", sb.String())
+	}
+}
+
+// The go command refuses a package of a nested module, and a directory no
+// build compiles, when the root names it, and the full gate reads neither.
+// The hook modernizes the package beside them and nothing more.
+func TestHookModernizesOnlyWhatTheFullGateReads(t *testing.T) {
+	var calls []call
+	var sb strings.Builder
+	root := stage(t, "tool/go.mod", "module example.com/tool\n")
+	for name, src := range map[string]string{
+		"tool/deep/t.go": "package deep\n",
+		"gen/main.go":    "//go:build ignore\n\npackage main\n\nfunc main() {}\n",
+		"a/a.go":         "package a\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := Hook(&config.Config{}, root, "example.com/m", "go", &sb, fake(t, &calls,
+		"a/a.go\x00gen/main.go\x00tool/deep/t.go\x00", // staged
+		"", // gofmt -l: clean
+		"", // goimports -l: grouped
+		"", // go fix -diff: no patch
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := joined(calls[len(calls)-1]); last != "go fix -diff ./a" {
+		t.Errorf("go fix ran as %q", last)
 	}
 }
 

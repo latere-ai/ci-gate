@@ -395,7 +395,7 @@ func owners(root string, files []string, pkgs []listed) ([]Package, string) {
 	}
 	for _, f := range files {
 		dir := path.Dir(f)
-		if nested(root, dir) {
+		if gates.NestedModule(root, dir) != "" {
 			continue
 		}
 		if strings.HasSuffix(f, ".go") && !ignored(dir) && !slices.ContainsFunc(pkgs, func(p listed) bool { return p.dir == dir }) {
@@ -491,32 +491,6 @@ func ignored(dir string) bool {
 	return false
 }
 
-// nested reports whether dir, a slash path relative to root, sits under a
-// go.mod other than the root's: a module of its own, which ./... does not
-// reach.
-func nested(root, dir string) bool {
-	for dir != "." && dir != "" && dir != "/" {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "go.mod")); err == nil {
-			return true
-		}
-		dir = path.Dir(dir)
-	}
-	return false
-}
-
-// nestedModule is the directory of the module that holds dir, a slash path
-// relative to root: the nearest ancestor with a go.mod of its own, or ""
-// when dir belongs to the root module.
-func nestedModule(root, dir string) string {
-	for dir != "." && dir != "" && dir != "/" {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "go.mod")); err == nil {
-			return dir
-		}
-		dir = path.Dir(dir)
-	}
-	return ""
-}
-
 // nestedReached returns why the whole tree is checked when a changed file
 // sits in a nested module the root module reaches through a replace
 // directive in go.mod or a use line in go.work, both pointing at a local
@@ -526,7 +500,7 @@ func nestedModule(root, dir string) string {
 func nestedReached(root string, files []string) string {
 	var modules []string
 	for _, f := range files {
-		if m := nestedModule(root, path.Dir(f)); m != "" && !slices.Contains(modules, m) {
+		if m := gates.NestedModule(root, path.Dir(f)); m != "" && !slices.Contains(modules, m) {
 			modules = append(modules, m)
 		}
 	}

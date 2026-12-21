@@ -41,9 +41,10 @@ const (
 // in a place no gate checks.
 //
 // Nothing staged is a pass: a commit that touches no Go file has nothing
-// for this hook to say. A file under testdata is held to goimports and
-// the license notice, and to nothing that reads it as a package. gofmt
-// leaves it out too, since a fixture there may be broken on purpose.
+// for this hook to say. A file ./... does not reach (OutsideTree) is held
+// to the file scans and to nothing that reads it as a package, and one under
+// testdata only to goimports and the license notice, since a fixture there
+// may be broken on purpose.
 func Hook(cfg *config.Config, root, module, goBin string, out io.Writer, run Exec) error {
 	staged, err := run(nil, false, "git", "diff", "--cached", "--name-only", "--diff-filter=ACM", "-z", "--", "*.go")
 	if err != nil {
@@ -104,12 +105,13 @@ func Hook(cfg *config.Config, root, module, goBin string, out io.Writer, run Exe
 	pkgs := map[string]bool{}
 	for _, f := range files {
 		dir := path.Dir(f)
-		// A package under testdata is outside ./..., so the full gates never
-		// read it and the hook must not hold it to more.
 		if slices.Contains(strings.Split(dir, "/"), "testdata") {
 			continue
 		}
 		scanned = append(scanned, f)
+		if OutsideTree(root, dir) {
+			continue
+		}
 		if dir == "." {
 			pkgs["."] = true
 			continue
@@ -123,7 +125,7 @@ func Hook(cfg *config.Config, root, module, goBin string, out io.Writer, run Exe
 		return fmt.Errorf("%d uninstrumented outbound HTTP client(s) in the staged files", len(found))
 	}
 	if len(pkgs) == 0 {
-		_, _ = fmt.Fprintln(out, "the staged Go files are formatted and sit under testdata")
+		_, _ = fmt.Fprintln(out, "the staged Go files are formatted, and ./... reaches none of their packages")
 		return nil
 	}
 	patterns := make([]string, 0, len(pkgs))

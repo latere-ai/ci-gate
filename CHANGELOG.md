@@ -15,6 +15,14 @@ committed: the commit log already holds that.
 - Built with Go 1.27.5, which fixes GO-2026-7037, GO-2026-7038, GO-2026-7039,
   GO-2026-7049, GO-2026-7051, and GO-2026-7052.
 
+### Fixed
+
+- **`lateregate hook` takes a commit with Go files outside `./...`.** A staged
+  file of a nested module, or in a directory whose files no build compiles,
+  such as a `//go:build ignore` program, made the hook fail with the go
+  command's own error. The modernizers now leave both out, as the full gate and
+  `lateregate prepush` do; the file scans still read them.
+
 ## v0.72.0 - 2026-11-16
 
 ### Added
