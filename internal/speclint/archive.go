@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"latere.ai/x/ci-gate/internal/config"
@@ -40,21 +39,15 @@ func LoadArchive(cfg config.Spec, dir string) ([]Spec, []string, error) {
 		return nil, nil, fmt.Errorf("%s is not a directory", adir)
 	}
 
-	paths, err := filepath.Glob(filepath.Join(adir, "*.md"))
+	names, err := specNames(cfg, adir, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	sort.Strings(paths)
-	index := filepath.Base(cfg.Index)
 
 	var specs []Spec
 	var problems []string
-	for _, p := range paths {
-		name := filepath.Base(p)
-		if cfg.IsExcluded(name) || (cfg.Index != "" && name == index) {
-			continue
-		}
-		data, err := os.ReadFile(p)
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(adir, filepath.FromSlash(name)))
 		if err != nil {
 			return nil, nil, err
 		}

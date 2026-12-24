@@ -6,6 +6,8 @@ package speclint
 import (
 	"fmt"
 	"maps"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -103,7 +105,7 @@ func fieldText(s Spec, key string) (string, bool) {
 func CheckSections(cfg config.Spec, specs []Spec) []string {
 	var out []string
 	for _, s := range specs {
-		if slices.Contains(cfg.SectionExempt, s.Name) {
+		if cfg.IsSectionExempt(s.Name) {
 			continue
 		}
 		want := slices.Clone(cfg.RequireSection)
@@ -161,7 +163,7 @@ func CheckScopedIDs(cfg config.Spec, specs []Spec) []string {
 	}
 	var out []string
 	for _, s := range specs {
-		own := leadingDigits(s.Name)
+		own := leadingDigits(path.Base(s.Name))
 		if own == "" {
 			continue
 		}
@@ -339,7 +341,12 @@ func CheckStatusLinked(cfg config.Spec, specs []Spec) []string {
 			if s.Status != status || s.Name == file {
 				continue
 			}
-			if !strings.Contains(text, "]("+s.Name+")") {
+			// A link is relative to the file it is written in, which in a
+			// nested tree need not sit beside the spec.
+			// Both names are clean paths below one directory, so Rel cannot
+			// fail on them.
+			link, _ := filepath.Rel(path.Dir(file), s.Name)
+			if !strings.Contains(text, "]("+filepath.ToSlash(link)+")") {
 				out = append(out, fmt.Sprintf("%s: status is %s and %s does not link it",
 					s.Name, status, file))
 			}

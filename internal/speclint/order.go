@@ -6,6 +6,7 @@ package speclint
 import (
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -34,13 +35,13 @@ func CheckNumbering(cfg config.Spec, specs []Spec) []string {
 	var out []string
 	byNumber := map[int][]string{}
 	for _, s := range specs {
-		n, ok := specNumber(s.Name)
+		n, ok := specNumber(path.Base(s.Name))
 		if !ok {
 			out = append(out, fmt.Sprintf("%s: the file name carries no number; "+
-				"a numbered tree names its specs NNN-name.md", s.Name))
+				"a numbered tree names its specs NNN-name.md", shown(cfg, s)))
 			continue
 		}
-		byNumber[n] = append(byNumber[n], s.Name)
+		byNumber[n] = append(byNumber[n], shown(cfg, s))
 	}
 	for _, n := range slices.Sorted(maps.Keys(byNumber)) {
 		names := byNumber[n]
@@ -87,12 +88,11 @@ func CheckReadiness(cfg config.Spec, specs []Spec) []string {
 			continue
 		}
 		for _, d := range s.DependsOn {
-			if strings.Contains(d, "/") {
-				continue // another repository's tree
-			}
 			dep, ok := byName[d]
 			if !ok {
-				continue // CheckDependencies reports the dangling edge
+				// An archived dependency, another repository's, or a dangling
+				// edge, which the dependency check reports.
+				continue
 			}
 			if slices.Contains(cfg.Settled, dep.Status) {
 				continue

@@ -301,6 +301,10 @@ type Cover struct {
 type Spec struct {
 	// Dir holds the spec files. Empty disables spec-lint entirely.
 	Dir string `yaml:"dir"`
+	// Nested says the specs sit in subfolders of Dir as well, a folder x/
+	// beside x.md holding the children of x.md. Dir and the archive are then
+	// read recursively, and a spec is named by its slash path below Dir.
+	Nested bool `yaml:"nested"`
 	// Status is the closed vocabulary a spec's status must come from. Empty
 	// means any value passes.
 	Status []string `yaml:"status"`
@@ -312,7 +316,9 @@ type Spec struct {
 	Index string `yaml:"index"`
 	// Wikilinks turns on [[name]] resolution against Dir.
 	Wikilinks bool `yaml:"wikilinks"`
-	// Exclude lists file names in Dir that are not specs.
+	// Exclude lists file names in Dir that are not specs. In a nested tree a
+	// bare name leaves the file out of every folder, and a path below Dir
+	// leaves out one file.
 	Exclude []string `yaml:"exclude"`
 	// Vocabulary closes further frontmatter keys the way Status closes
 	// `status`: a key here must hold one of the listed values.
@@ -1198,9 +1204,22 @@ func (s Spec) AllowsStatus(v string) bool {
 	return slices.Contains(s.Status, v)
 }
 
-// IsExcluded reports whether a file name in Dir is not a spec.
+// IsExcluded reports whether a file in Dir, named by its slash path below it,
+// is not a spec.
 func (s Spec) IsExcluded(name string) bool {
-	return slices.Contains(s.Exclude, name)
+	return listsFile(s.Exclude, name)
+}
+
+// IsSectionExempt reports whether the section rules leave out a spec, named
+// the way IsExcluded names it.
+func (s Spec) IsSectionExempt(name string) bool {
+	return listsFile(s.SectionExempt, name)
+}
+
+// listsFile reports whether a list names a file by its path or by its base
+// name.
+func listsFile(list []string, name string) bool {
+	return slices.Contains(list, name) || slices.Contains(list, path.Base(name))
 }
 
 // Frontend names the Bun packages the frontend gate checks, each a directory

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -35,7 +36,7 @@ import (
 
 // Spec is one parsed spec file.
 type Spec struct {
-	Name        string // base name, e.g. 019-gb10-serving-target.md
+	Name        string // e.g. 019-gb10-serving-target.md; in a nested tree, the slash path below the spec directory
 	Title       string
 	Status      string
 	DependsOn   []string
@@ -58,12 +59,18 @@ func Run(cfg config.Spec, root string, out io.Writer) error {
 		return err
 	}
 	if len(specs) == 0 {
-		return fmt.Errorf("%s holds no specs; a lint that checks nothing reports green forever", dir)
+		return noSpecs(cfg, dir)
 	}
 
 	archived, problems, err := LoadArchive(cfg, dir)
 	if err != nil {
 		return err
+	}
+	if cfg.Nested {
+		// Before tree copies the specs, so every rule below reads the
+		// resolved edges.
+		problems = append(problems, CheckBothSides(cfg, specs, archived)...)
+		problems = append(problems, ResolveDependencies(cfg, specs, archived)...)
 	}
 	// Specs on both sides of the boundary, for the rules that are about the
 	// tree rather than about work in progress. A number, a dependency edge and
@@ -80,7 +87,9 @@ func Run(cfg config.Spec, root string, out io.Writer) error {
 	problems = append(problems, CheckRegister(cfg, specs)...)
 	problems = append(problems, CheckStatusLinked(cfg, specs)...)
 	problems = append(problems, CheckMarker(cfg, specs)...)
-	problems = append(problems, CheckDependencies(cfg, tree)...)
+	if !cfg.Nested {
+		problems = append(problems, CheckDependencies(cfg, tree)...)
+	}
 	problems = append(problems, CheckAcyclic(tree)...)
 	problems = append(problems, CheckNumbering(cfg, tree)...)
 	problems = append(problems, CheckReadiness(cfg, specs)...)
@@ -116,22 +125,17 @@ func Run(cfg config.Spec, root string, out io.Writer) error {
 }
 
 // Load reads and parses every spec in dir, skipping the index and anything
-// the config excludes.
+// the config excludes. The specs of a nested tree come from its subfolders
+// too.
 func Load(cfg config.Spec, dir string) ([]Spec, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	names, err := specNames(cfg, dir, false)
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(paths)
-	index := filepath.Base(cfg.Index)
 
 	var specs []Spec
-	for _, p := range paths {
-		name := filepath.Base(p)
-		if cfg.IsExcluded(name) || (cfg.Index != "" && name == index) {
-			continue
-		}
-		data, err := os.ReadFile(p)
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			return nil, err
 		}
@@ -142,6 +146,29 @@ func Load(cfg config.Spec, dir string) ([]Spec, error) {
 		specs = append(specs, s)
 	}
 	return specs, nil
+}
+
+// specNames lists the spec files of dir, which is the archive when archive is
+// set: the ones directly in it, or in a nested tree every one below it.
+func specNames(cfg config.Spec, dir string, archive bool) ([]string, error) {
+	if cfg.Nested {
+		return nestedNames(cfg, dir, archive)
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	index := filepath.Base(cfg.Index)
+	var names []string
+	for _, p := range paths {
+		name := filepath.Base(p)
+		if cfg.IsExcluded(name) || (cfg.Index != "" && name == index) {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // Parse splits a spec into its frontmatter and body.
@@ -185,16 +212,16 @@ func CheckFrontmatter(cfg config.Spec, specs []Spec) []string {
 		for _, key := range cfg.Require {
 			v, ok := s.frontmatter[key]
 			if !ok {
-				out = append(out, fmt.Sprintf("%s: frontmatter has no %s", s.Name, key))
+				out = append(out, fmt.Sprintf("%s: frontmatter has no %s", shown(cfg, s), key))
 				continue
 			}
 			if v == nil || strings.TrimSpace(fmt.Sprintf("%v", v)) == "" {
-				out = append(out, fmt.Sprintf("%s: %s is empty", s.Name, key))
+				out = append(out, fmt.Sprintf("%s: %s is empty", shown(cfg, s), key))
 			}
 		}
 		if s.Status != "" && !cfg.AllowsStatus(s.Status) {
 			out = append(out, fmt.Sprintf("%s: status %q is not one of %s",
-				s.Name, s.Status, strings.Join(cfg.Status, "|")))
+				shown(cfg, s), s.Status, strings.Join(cfg.Status, "|")))
 		}
 	}
 	return out
@@ -301,7 +328,9 @@ var wikilinkRe = regexp.MustCompile(`\[\[([^\]]+)\]\]`)
 func CheckWikilinks(specs, tree []Spec) []string {
 	known := map[string]bool{}
 	for _, s := range tree {
-		known[strings.TrimSuffix(s.Name, ".md")] = true
+		name := strings.TrimSuffix(s.Name, ".md")
+		known[name] = true
+		known[path.Base(name)] = true
 	}
 	var out []string
 	for _, s := range specs {
@@ -351,6 +380,11 @@ var linkRe = regexp.MustCompile(`\[[^\]]*\]\(([^)]+\.md)\)`)
 // where the frontmatter says `superseded` -- which is a different claim from
 // the one the frontmatter makes. Comparing them would force every tree onto
 // one label vocabulary and catch no error.
+//
+// In a nested tree a link is read relative to the index file, a row covers the
+// children of the spec it names as well as the spec, and an archived spec may
+// be listed in a table with a Spec column and no Status column: the status
+// cell of an archive row is not read, so a table without one says as much.
 func CheckIndex(cfg config.Spec, root string, specs, archived []Spec) ([]string, error) {
 	path := filepath.Join(root, cfg.Index)
 	data, err := os.ReadFile(path)
@@ -372,47 +406,85 @@ func CheckIndex(cfg config.Spec, root string, specs, archived []Spec) ([]string,
 	var out []string
 	listed := map[string]bool{}
 	rows := 0
+	// archiveRow holds a row into the archive to a file that is there.
+	//
+	// Moving a spec across the boundary leaves its row behind. In a nested
+	// tree the name is the same on both sides, so such a row still says which
+	// spec it means: the stale link is reported, here and for a live row
+	// below, and the spec counts as listed.
+	archiveRow := func(name string) {
+		_, live := byName[name]
+		switch {
+		case inArchive[name]:
+			listed[name] = true
+		case cfg.Nested && live:
+			listed[name] = true
+			out = append(out, fmt.Sprintf("%s: row links to %s/%s, which has moved to %s",
+				cfg.Index, cfg.Archive.Dir, name, name))
+		default:
+			out = append(out, fmt.Sprintf("%s: row links to %s/%s, which is not there",
+				cfg.Index, cfg.Archive.Dir, name))
+		}
+	}
 	// statusCol is the Status column of the table being read, or -1 when the
 	// current table has none.
 	statusCol := -1
+	// specCol is the Spec column of a table with no Status column, read in a
+	// nested tree only.
+	specCol := -1
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	for i, line := range lines {
 		if !isTableRow(line) {
-			statusCol = -1
+			statusCol, specCol = -1, -1
 			continue
 		}
-		if col, ok := indexHeader(line, i, lines); ok {
+		if col, ok := headerColumn(line, i, lines, "status"); ok {
 			statusCol = col
 			continue
 		}
-		if statusCol < 0 || isSeparator(line) {
+		if col, ok := headerColumn(line, i, lines, "spec"); ok && cfg.Nested {
+			specCol = col
+			continue
+		}
+		if (statusCol < 0 && specCol < 0) || isSeparator(line) {
 			continue
 		}
 		cells := rowCells(line)
-		linkCol, target, href := linkCell(cells)
+		linkCol, href := linkCell(cells)
+		target, side := indexTarget(cfg, href)
+		if statusCol < 0 {
+			// A row here does not turn on the rule that the index covers the
+			// whole archive: a prose table with a Spec column has the same
+			// shape, and one citation is not an index.
+			if linkCol != specCol || side != inTheArchive {
+				continue
+			}
+			archiveRow(target)
+			continue
+		}
 		if linkCol < 0 || linkCol >= statusCol {
 			continue // prose citation, or a legend row about the status itself
 		}
-		if name, ok := archiveHref(cfg, href); ok {
+		if side == inTheArchive {
 			rows++
 			archiveRows++
-			if !inArchive[name] {
-				out = append(out, fmt.Sprintf("%s: row links to %s/%s, which is not there",
-					cfg.Index, cfg.Archive.Dir, name))
-				continue
-			}
-			listed[name] = true
+			archiveRow(target)
 			continue
 		}
-		// A row pointing into a subdirectory other than the archive is pointing
-		// outside the linted set. Load never reads those, so the index cannot
-		// be asked to agree with them, the same way a depends_on edge into
-		// another repository is left alone.
-		if strings.Contains(href, "/") {
+		// The index cannot be asked to agree with a file the lint does not
+		// read, the same way a depends_on edge into another repository is left
+		// alone.
+		if side == elsewhere {
 			continue
 		}
 		rows++
 		spec, ok := byName[target]
+		if !ok && cfg.Nested && inArchive[target] {
+			listed[target] = true
+			out = append(out, fmt.Sprintf("%s: row links to %s, which has moved to %s/%s",
+				cfg.Index, target, cfg.Archive.Dir, target))
+			continue
+		}
 		if !ok {
 			out = append(out, fmt.Sprintf("%s: row links to %s, which is not a spec in the tree", cfg.Index, target))
 			continue
@@ -438,9 +510,16 @@ func CheckIndex(cfg config.Spec, root string, specs, archived []Spec) ([]string,
 	if rows == 0 {
 		return nil, fmt.Errorf("%s lists no specs; has the table shape changed?", path)
 	}
+	reachable := func(name string) bool {
+		if listed[name] {
+			return true
+		}
+		// A row for a parent leads a reader to its children.
+		return cfg.Nested && slices.ContainsFunc(ancestors(name), func(a string) bool { return listed[a] })
+	}
 	// A spec absent from the index is invisible.
 	for _, s := range specs {
-		if !listed[s.Name] {
+		if !reachable(s.Name) {
 			out = append(out, fmt.Sprintf("%s: %s is not listed", cfg.Index, s.Name))
 		}
 	}
@@ -452,7 +531,7 @@ func CheckIndex(cfg config.Spec, root string, specs, archived []Spec) ([]string,
 	// this tool choosing between two defensible conventions.
 	if archiveRows > 0 {
 		for _, s := range archived {
-			if !listed[s.Name] {
+			if !reachable(s.Name) {
 				out = append(out, fmt.Sprintf("%s: %s/%s is not listed, and this index "+
 					"lists %d other archived spec(s)", cfg.Index, cfg.Archive.Dir, s.Name, archiveRows))
 			}
@@ -461,15 +540,51 @@ func CheckIndex(cfg config.Spec, root string, specs, archived []Spec) ([]string,
 	return out, nil
 }
 
+// linkSide is where a link in the index leads.
+type linkSide int
+
+const (
+	elsewhere     linkSide = iota // a file the lint does not read
+	besideTheRest                 // where the live specs are
+	inTheArchive
+)
+
+// indexTarget names the spec a link in the index points at, and says on which
+// side of the archive boundary it looks for it.
+func indexTarget(cfg config.Spec, href string) (string, linkSide) {
+	if !cfg.Nested {
+		if name, ok := archiveHref(cfg, href); ok {
+			return name, inTheArchive
+		}
+		// A subdirectory other than the archive is outside the linted set:
+		// Load never reads those.
+		if strings.Contains(href, "/") {
+			return "", elsewhere
+		}
+		return filepath.Base(href), besideTheRest
+	}
+	if strings.Contains(href, "://") || strings.HasPrefix(href, "/") {
+		return "", elsewhere
+	}
+	name, archived, ok := locate(cfg, path.Join(path.Dir(slash(cfg.Index)), href))
+	switch {
+	case !ok:
+		return "", elsewhere
+	case archived:
+		return name, inTheArchive
+	}
+	return name, besideTheRest
+}
+
 // linkCell returns the index of the first cell holding a link to a .md file,
-// and the file's base name.
-func linkCell(cells []string) (int, string, string) {
+// and the link.
+func linkCell(cells []string) (int, string) {
 	for i, c := range cells {
 		if m := linkRe.FindStringSubmatch(c); m != nil {
-			return i, filepath.Base(m[1]), m[1]
+			return i, m[1]
 		}
 	}
-	return -1, "", ""
+	return -1, ""
 }
 
 func isTableRow(line string) bool {
@@ -483,14 +598,14 @@ func isSeparator(line string) bool {
 	return separatorRe.MatchString(strings.TrimSpace(line))
 }
 
-// indexHeader reports the Status column of a header row, if this row is a
-// header (the next line is a separator) and it has one.
-func indexHeader(line string, i int, lines []string) (int, bool) {
+// headerColumn reports the column with the given title in a header row, if
+// this row is a header (the next line is a separator) and it has one.
+func headerColumn(line string, i int, lines []string, title string) (int, bool) {
 	if i+1 >= len(lines) || !isSeparator(lines[i+1]) {
 		return 0, false
 	}
 	for col, cell := range rowCells(line) {
-		if strings.EqualFold(cell, "status") {
+		if strings.EqualFold(cell, title) {
 			return col, true
 		}
 	}
