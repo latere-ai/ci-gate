@@ -82,11 +82,12 @@ cover:
 
 spec:                      # applies when git tracks the spec directory
   dir: specs               # empty disables spec-lint
+  nested: false            # read dir and the archive recursively; a spec is then named by its path below dir
   status: []               # closed vocabulary; empty allows anything
   require: [title, status] # frontmatter keys every spec carries, non-empty
   index: specs/README.md   # the default when the file exists; empty disables the index checks
   wikilinks: false         # resolve [[name]] against dir
-  exclude: []              # file names in dir that are not specs
+  exclude: []              # file names in dir that are not specs; in a nested tree, also paths below dir
   vocabulary: {}           # frontmatter key -> the values it may hold, like status
   status_requires: {}      # status -> {field, match, hint}: a key present at that status and absent otherwise
   require_section: []      # headings every spec carries
@@ -239,6 +240,14 @@ ship:                      # absent: the repository releases through GitHub Acti
     preflight: []          # shell commands run from the tag's tree before the apply
     after_roll: []         # shell commands run from the tag's tree after the rollout
 ```
+
+`spec.nested: true` is for a tree that keeps its specs in subfolders, with
+the children of `x.md` in a folder `x/` beside it. Every key that names a
+spec then takes its slash path below `spec.dir`, such as
+`cloud/platform.md`; `exclude` and `section_exempt` also take a bare file
+name, which covers that name in every folder.
+[`gates.md`](gates.md#a-spec-tree-with-subfolders) says how each rule reads
+such a tree.
 
 `frontend.reads` is for a project whose tests read files that live outside
 its directory, such as the capability documents under `docs/`:

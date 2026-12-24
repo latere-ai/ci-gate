@@ -538,6 +538,48 @@ against a frontmatter that says `superseded`), which is a different claim.
 A row linking into any other subdirectory is left alone, the same way a
 `depends_on` edge into another repository is.
 
+### A spec tree with subfolders
+
+By default the gate reads the files directly in `spec.dir`. A tree that
+sorts its specs into folders sets `nested`:
+
+```yaml
+spec:
+  nested: true
+  archive:
+    dir: .archive
+    statuses: [archived]
+```
+
+The spec directory and the archive are then read recursively, apart from
+directories whose name starts with a dot. A folder `x/` beside `x.md` holds
+the children of `x.md`. A spec is named by its path below `spec.dir`, such
+as `cloud/platform/store.md`, and keeps that name when it moves to the same
+path below the archive. One path on both sides is a problem.
+
+- **`depends_on`** may be written from the repository root
+  (`specs/cloud/platform.md`), from the spec directory (`cloud/platform.md`)
+  or into the archive. It resolves whether the spec is live or archived, so
+  archiving a spec breaks no edge. An edge inside the tree that resolves to
+  nothing is a problem. One that starts with `..`, or with a folder this tree
+  does not have, belongs to another repository and is left alone.
+- **`numbered`, `scoped_ids` and `wikilinks`** read base names, and a wikilink
+  may give the path instead. A number is unique across all folders and the
+  archive.
+- **The index**'s links are relative to the index file, and a row that points
+  inside the tree must resolve. A spec is listed when it has a row or when a
+  spec it sits under has one, so a row for `cloud/platform.md` covers
+  `cloud/platform/store.md`. A child with its own row is still held to its
+  status. Archived specs may also be listed in a table with a `Spec` column
+  and no `Status` column.
+
+The index is one file: exclude a `README.md` in a subfolder by its path
+(`exclude: [cloud/README.md]`), since a live file with no frontmatter stops
+the run. A tree whose specs are all in subfolders fails with an error that
+names the setting until `nested` is set.
+
+### Further rules
+
 Further rules are available for trees that want them: closed vocabularies
 for other frontmatter keys, keys a status requires, required sections
 overall and by status, spec-scoped identifiers, table well-formedness, an
@@ -907,7 +949,7 @@ What each reader reads:
 - **`spec_overview`**: each spec in `spec.dir` apart from the files
   `spec.exclude` names, for its frontmatter `title` and its `## Overview`
   section up to the next heading of the same level or higher. The archive
-  is not read.
+  and other subfolders are not read, also with `spec.nested`.
 
 In a source file (`.go`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`,
 `.json`) only the strings are read, not the code, the comments or an
