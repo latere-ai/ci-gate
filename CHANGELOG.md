@@ -10,6 +10,17 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+### Added
+
+- **`spec-lint` reads a spec tree with subfolders.** `spec.nested: true` reads
+  the spec directory and the archive recursively and names a spec by its path.
+  `depends_on` resolves from the repository root, from the spec directory or
+  into the archive, and an index row for `x.md` covers the specs in `x/`. The
+  default is off, and a repository that does not set it sees no change, except
+  that a tree with specs only in subfolders now fails with an error that names
+  the setting. See
+  [`gates.md`](docs/gates.md#a-spec-tree-with-subfolders).
+
 ## v0.72.1 - 2026-12-22
 
 ### Changed
