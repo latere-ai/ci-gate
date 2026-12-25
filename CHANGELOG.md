@@ -10,6 +10,8 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+## v0.73.0 - 2026-12-25
+
 ### Added
 
 - **`spec-lint` reads a spec tree with subfolders.** `spec.nested: true` reads
